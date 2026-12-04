@@ -563,6 +563,14 @@
     var container = document.getElementById('v20qContent'); if (!container) return;
     // The row the card points at is about to be replaced; do not leave it floating.
     if (v20qWordCard) v20q_closeWordCard();
+    /* Rebuilding replaces every row, which drops the scroller back to zero: deleting
+     * the newest line used to throw the reader up to the very first one. Remember
+     * where they were — and whether they were following the live edge — and put it
+     * back by hand, so the position does not depend on the browser's scroll anchoring
+     * rescuing us. */
+    var scroller = v20q_scroller();
+    var wasAtLive = v20q_atLiveEdge();
+    var prevTop = scroller ? scroller.scrollTop : 0;
     // Preserve the container class (caption style + tran style)
     var cls = container.className;
     container.innerHTML = '';
@@ -573,6 +581,7 @@
      * empty state itself — otherwise the panel goes blank with no explanation. */
     v20q_syncEmpty(container);
     v20q_syncLivePill();
+    if (scroller) scroller.scrollTop = wasAtLive ? scroller.scrollHeight : prevTop;
     // Re-apply translations if translate mode is on
     if (v20q.translateOn) { setTimeout(function(){ v20q_renderTranslations(); }, 50); }
   }
