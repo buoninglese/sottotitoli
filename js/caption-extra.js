@@ -229,6 +229,8 @@
         v20q_writeTranText(box.querySelector('.v20q-tran-text'), text);
       }
     });
+    /* A translation that has just landed may be the one the reader is waiting for. */
+    v20q_autoPoke();
   }
   // ── Retranslate a single line (called after editing) ──
   window.v20q_retranslateLine = function(idx) {
@@ -628,12 +630,28 @@
     } catch (e) { clear(); }
   }
   window.v20q_speakSource = function(idx, btn){
+    if (_autoRead.on) v20q_autoStop();   // a manual press takes the floor
     var line = v20q_lineAt(idx);
     var el = line ? line.querySelector('.v20q-text') : null;
     var text = el ? el.textContent.trim() : (v20q.sentences[idx] || '');
     v20q_speakText(text, v20q_srcCode(), btn);
   };
   window.v20q_speakTranslation = function(idx, btn){
+    /* With auto on, the speaker means "read from here onwards": press any line to
+     * jump the reader there instead of restarting the whole transcript. Pressing the
+     * line it is already on stops it — including while it is waiting for that line's
+     * translation, not only while it is literally speaking. */
+    if (_autoRead.on) {
+      var onThisLine = (_autoRead.cursor === idx) || (btn && btn.classList.contains('playing'));
+      if (onThisLine && (_autoRead.running || _autoRead.timer)) { v20q_autoStop(); return; }
+      _autoRead.token++;
+      _autoRead.running = false;
+      clearTimeout(_autoRead.timer);
+      _autoRead.timer = null;
+      _autoRead.cursor = idx;
+      v20q_autoStep(_autoRead.token, 0);
+      return;
+    }
     var text = v20q_tranTextOf(v20q_lineAt(idx));
     if (!text) {
       v20q_toast('<i class="fa-solid fa-clock"></i> Traduzione non ancora pronta');
@@ -649,6 +667,144 @@
     }
     v20q_copyText(text, 'Copied · translation');
   };
+
+  /* ── Auto-read: hands-free translations ──
+   * Off, the speaker reads the one line you pressed. On, it reads from that line to
+   * the end of what has already been said, and then keeps going: every new
+   * translation is spoken as it arrives. That is the difference between "play this
+   * sentence" and "follow the conversation without touching the phone".
+   *
+   * The chain hangs off each utterance's own end event, never off a timer, so it can
+   * never talk over itself; a single token invalidates the whole chain the moment the
+   * user presses anything, and a translation that is not ready yet is retried rather
+   * than skipped — a skipped sentence is a hole in what they hear. */
+  var _autoRead = { on: false, cursor: 0, running: false, token: 0, timer: null };
+
+  function v20q_autoUnmark(){
+    var c = document.getElementById('v20qContent');
+    if (!c) return;
+    Array.prototype.forEach.call(c.querySelectorAll('.v20q-line.v20q-auto-say'), function(el){
+      el.classList.remove('v20q-auto-say');
+    });
+    Array.prototype.forEach.call(c.querySelectorAll('.v20q-act-tran .v20q-speak.playing'), function(b){
+      b.classList.remove('playing');
+    });
+  }
+  function v20q_autoStop(){
+    _autoRead.token++;
+    _autoRead.running = false;
+    clearTimeout(_autoRead.timer);
+    _autoRead.timer = null;
+    v20q_autoUnmark();
+    if (window.S8TVoice) window.S8TVoice.stop();
+  }
+  function v20q_autoMark(idx){
+    var c = document.getElementById('v20qContent');
+    if (!c) return;
+    Array.prototype.forEach.call(c.querySelectorAll('.v20q-line.v20q-auto-say'), function(el){
+      el.classList.remove('v20q-auto-say');
+    });
+    var line = v20q_lineAt(idx);
+    if (!line) return;
+    line.classList.add('v20q-auto-say');
+    /* Pull the view only when the line is out of sight: someone reading back while
+     * the voice goes on should not be dragged to the bottom every sentence. */
+    var s = v20q_scroller();
+    if (!s) return;
+    var lr = line.getBoundingClientRect(), sr = s.getBoundingClientRect();
+    if (lr.top < sr.top + 8 || lr.bottom > sr.bottom - 8) {
+      try { line.scrollIntoView({ block: 'nearest', behavior: v20q_prefersReducedMotion() ? 'auto' : 'smooth' }); } catch (e) {}
+    }
+  }
+  function v20q_autoStep(token, tries){
+    _autoRead.timer = null;   // this call IS the pending timer, if there was one
+    if (!_autoRead.on || token !== _autoRead.token) return;
+    if (!v20q.translateOn) { _autoRead.running = false; return; }   // nothing to read here
+    if (_autoRead.cursor >= v20q.sentences.length) {
+      /* Caught up. Not a stop: the next sentence that arrives pokes this again. But
+       * the ring has to go — a line marked "being read" when nothing is playing is
+       * just a lie on screen. */
+      _autoRead.running = false;
+      v20q_autoUnmark();
+      return;
+    }
+    var line = v20q_lineAt(_autoRead.cursor);
+    var text = v20q_tranTextOf(line);
+    if (!text) {
+      /* The translation is still in flight. Wait for it — up to ~4.5s, then step over
+       * the line rather than latching the whole chain on one failed request. */
+      if (tries >= 10) {
+        _autoRead.cursor++;
+        _autoRead.running = false;
+        return v20q_autoStep(token, 0);
+      }
+      _autoRead.running = true;
+      _autoRead.timer = setTimeout(function(){ v20q_autoStep(token, tries + 1); }, 450);
+      return;
+    }
+    _autoRead.running = true;
+    v20q_autoMark(_autoRead.cursor);
+    var btn = line ? line.querySelector('.v20q-act-tran .v20q-speak') : null;
+    if (btn) btn.classList.add('playing');
+    var code = v20q_tgtCode();
+    var V = window.S8TVoice;
+    var finished = function(){
+      if (token !== _autoRead.token) return;
+      if (btn) btn.classList.remove('playing');
+      _autoRead.cursor++;
+      _autoRead.running = false;
+      /* A short breath between sentences: read back to back they blur into one. */
+      _autoRead.timer = setTimeout(function(){ v20q_autoStep(token, 0); }, 240);
+    };
+    if (V && V.supported()) {
+      V.speak(text, code).then(finished).catch(finished);
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      var u = new window.SpeechSynthesisUtterance(text);
+      u.lang = code;
+      u.onend = finished; u.onerror = finished;
+      window.speechSynthesis.speak(u);
+    } catch (e) { finished(); }
+  }
+  /* Called whenever the transcript or a translation changes. Cheap no-op unless the
+   * mode is on and nothing is being read.
+   * The pending-timer guard matters: between two sentences `running` is false, and
+   * without it every render that lands in that 240ms gap started a SECOND chain on
+   * the same token — two readers advancing one cursor, which skipped sentences. */
+  function v20q_autoPoke(){
+    if (!_autoRead.on || _autoRead.running || _autoRead.timer) return;
+    v20q_autoStep(_autoRead.token, 0);
+  }
+  window.v20q_toggleAutoRead = function(){
+    var on = !_autoRead.on;
+    _autoRead.on = on;
+    var btn = document.getElementById('autoReadBtn');
+    if (btn) {
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.classList.toggle('is-on', on);
+    }
+    if (!on) {
+      v20q_autoStop();
+      v20q_toast('<i class="fa-solid fa-stop"></i> Lettura automatica spenta');
+      return;
+    }
+    if (!v20q.translateOn) {
+      v20q_toast('<i class="fa-solid fa-circle-info"></i> Disponibile in modalità Traduzione');
+      _autoRead.on = false;
+      if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.classList.remove('is-on'); }
+      return;
+    }
+    /* Starting mid-conversation should not replay the session from the first line. */
+    _autoRead.cursor = Math.max(0, v20q.sentences.length - 1);
+    _autoRead.running = false;
+    clearTimeout(_autoRead.timer);
+    _autoRead.timer = null;
+    v20q_toast('<i class="fa-solid fa-arrow-right-arrow-left"></i> Lettura automatica accesa');
+    setTimeout(v20q_autoPoke, 60);
+  };
+  window.v20q_autoReadOn = function(){ return _autoRead.on; };
 
   // ── Render one sentence ──
   function v20q_render(sentence, idx, skipScroll){
@@ -695,6 +851,9 @@
     v20q_bindTranscriptScroll();
     v20q_syncEmpty(container);
     v20q_syncLivePill();
+    /* Only a genuinely new sentence pokes the reader: a rebuild passes skipScroll
+     * and would otherwise start talking into a half-built transcript. */
+    if (!skipScroll) v20q_autoPoke();
   }
 
   // ── Re-render all ──
@@ -881,6 +1040,9 @@
     var goneMirror = v20q_dropMirrorLine(idx, goneText);
     v20q.sentences.splice(idx, 1);
     v20q.timestamps.splice(idx, 1);
+    /* The reader points at an index; removing a line in front of it would make it
+     * skip one. Move the pointer with the transcript. */
+    if (_autoRead.cursor > idx) _autoRead.cursor--;
     // Remove from bookmarks and shift higher indices down
     v20q.bookmarks = v20q.bookmarks.filter(function(b){ return b !== idx; }).map(function(b){ return b > idx ? b - 1 : b; });
     v20q.sIdx = v20q.sentences.length;
