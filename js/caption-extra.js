@@ -157,6 +157,7 @@
     
     var lines = container.querySelectorAll('.v20q-line');
     lines.forEach(function(line){
+      v20q_swapActForTranslate(line);
       if (line.querySelector('.v20q-tran-box')) return;
       
       // Extract time from the line's time element (present in all caption styles)
@@ -515,6 +516,76 @@
     el.innerHTML = v20q_makeWordHtml(v20q_extractWords(safe));
   }
 
+  /* ── Speak the translated line ──
+   * In translate mode the share-to-TikTok slot belongs to the learner's real need:
+   * they have just heard the source, and the thing they cannot pronounce is the
+   * translation. That button reads the translated sentence with the voice chosen in
+   * the Voice Lab (voci.html), or the best voice the device has for that language
+   * when nothing has been chosen yet. */
+  var V20Q_TGT_NAME = { it:'italiano', en:'inglese', es:'spagnolo', fr:'francese', de:'tedesco', nl:'olandese', pt:'portoghese', pl:'polacco' };
+  function v20q_tgtCode(){
+    return (localStorage.getItem('sottotitoli-translate-target') || 'it').split('-')[0];
+  }
+  function v20q_speakBtnHtml(idx){
+    var code = v20q_tgtCode();
+    var title = 'Ascolta in ' + (V20Q_TGT_NAME[code] || code);
+    return '<button class="v20q-speak" title="'+title+'" aria-label="'+title+'" onclick="event.stopPropagation();v20q_speakTranslation('+idx+', this)"><i class="fa-solid fa-volume-high"></i></button>';
+  }
+  /* A row drawn before ?mode=translate flipped the flag still carries the share
+   * button; swap it in place instead of rebuilding the whole transcript. */
+  function v20q_swapActForTranslate(line){
+    if (!v20q.translateOn || !line || !line.parentNode) return;
+    var tk = line.querySelector('.v20q-tiktok');
+    if (!tk) return;
+    var all = line.parentNode.querySelectorAll('.v20q-line');
+    var idx = Array.prototype.indexOf.call(all, line);
+    if (idx < 0) return;
+    var host = document.createElement('span');
+    host.innerHTML = v20q_speakBtnHtml(idx);
+    if (host.firstChild) tk.parentNode.replaceChild(host.firstChild, tk);
+  }
+  window.v20q_speakTranslation = function(idx, btn){
+    var container = document.getElementById('v20qContent');
+    if (!container) return;
+    var line = container.querySelectorAll('.v20q-line')[idx];
+    if (!line) return;
+    var tEl = line.querySelector('.v20q-tran-text');
+    var code = v20q_tgtCode();
+    var clear = function(){ if (btn) btn.classList.remove('playing'); };
+    // Second press stops it: an escape hatch when the voice is not what you expected.
+    if (btn && btn.classList.contains('playing')) {
+      if (window.S8TVoice) window.S8TVoice.stop();
+      else { try { window.speechSynthesis.cancel(); } catch (e) {} }
+      clear();
+      return;
+    }
+    if (!tEl || tEl.classList.contains('v20q-tran-loading')) {
+      v20q_toast('<i class="fa-solid fa-clock"></i> Traduzione non ancora pronta');
+      return;
+    }
+    var text = tEl.textContent.replace(/⚠/g, '').trim();
+    if (!text) return;
+    if (btn) btn.classList.add('playing');
+    var done = clear;
+    var V = window.S8TVoice;
+    if (V && V.supported()) {
+      V.speak(text, code).then(done).catch(function(err){
+        done();
+        if (err && /no-voice|unsupported/.test(err.message)) {
+          v20q_toastAction('Nessuna voce installata per ' + (V20Q_TGT_NAME[code] || code), 'Voice Lab', function(){ window.location.href = 'voci.html'; }, 6000);
+        }
+      });
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      var u = new window.SpeechSynthesisUtterance(text);
+      u.lang = code;
+      u.onend = done; u.onerror = done;
+      window.speechSynthesis.speak(u);
+    } catch (e) { done(); }
+  };
+
   // ── Render one sentence ──
   function v20q_render(sentence, idx, skipScroll){
     var container = document.getElementById('v20qContent'); if (!container) return;
@@ -524,7 +595,7 @@
     var time = v20q.timestamps[idx] || v20q_fmtTime(idx * 6);
     var isBm = v20q.bookmarks.indexOf(idx) !== -1;
     var bmCls = isBm ? ' v20q-bm-on' : '';
-    var actIcons = '<span class="v20q-act"><button class="v20q-tiktok" title="Share to TikTok" onclick="event.stopPropagation();v20q_shareTikTok('+idx+')"><i class="fa-brands fa-tiktok"></i></button><button class="v20q-copy" title="Copy" onclick="event.stopPropagation();v20q_copySentence('+idx+')"><i class="fa-regular fa-copy"></i></button><button class="v20q-del" title="Delete" onclick="event.stopPropagation();v20q_deleteSentence('+idx+')"><i class="fa-solid fa-trash"></i></button></span>';
+    var actIcons = '<span class="v20q-act">'+(v20q.translateOn ? v20q_speakBtnHtml(idx) : '<button class="v20q-tiktok" title="Share to TikTok" onclick="event.stopPropagation();v20q_shareTikTok('+idx+')"><i class="fa-brands fa-tiktok"></i></button>')+'<button class="v20q-copy" title="Copy" onclick="event.stopPropagation();v20q_copySentence('+idx+')"><i class="fa-regular fa-copy"></i></button><button class="v20q-del" title="Delete" onclick="event.stopPropagation();v20q_deleteSentence('+idx+')"><i class="fa-solid fa-trash"></i></button></span>';
     var el = document.createElement('div');
     el.className = 'v20q-line' + (isBm ? ' v20q-bookmarked' : '');
     var style = v20q.style; // cap1..cap5
