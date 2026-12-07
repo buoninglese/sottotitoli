@@ -156,7 +156,7 @@
     }
     
     var lines = container.querySelectorAll('.v20q-line');
-    lines.forEach(function(line){
+    lines.forEach(function(line, idx){
       v20q_swapActForTranslate(line);
       if (line.querySelector('.v20q-tran-box')) return;
       
@@ -189,6 +189,7 @@
         box.className = 'v20q-tran-box';
         box.setAttribute('lang', target);   // the translation is the target language
         box.innerHTML = '<div class="v20q-tran-time">'+time+'</div><div class="v20q-tran-text v20q-tran-loading"><i class="fa-solid fa-spinner"></i> Translating…</div>';
+        v20q_attachTranAct(box, idx);
         line.appendChild(box);
       }
       // ── Style 2: Card / Dashboard (S2-V5) ──
@@ -208,6 +209,7 @@
         box.className = 'v20q-tran-box v20q-card-tran';
         box.setAttribute('lang', target);   // the translation is the target language
         box.innerHTML = '<div class="v20q-tran-text v20q-tran-loading"><i class="fa-solid fa-spinner"></i> Translating…</div>';
+        v20q_attachTranAct(box, idx);
         line.appendChild(box);
       }
       
@@ -244,7 +246,10 @@
     
     // Remove old translation box
     var tranBox = line.querySelector('.v20q-tran-box');
-    if (tranBox) { tranBox.innerHTML = '<div class="v20q-tran-text v20q-tran-loading"><i class="fa-solid fa-spinner"></i> Translating…</div>'; }
+    if (tranBox) {
+      tranBox.innerHTML = '<div class="v20q-tran-text v20q-tran-loading"><i class="fa-solid fa-spinner"></i> Translating…</div>';
+      v20q_attachTranAct(tranBox, idx);   // innerHTML took the two actions with it
+    }
     
     // Clear cache for this text so it re-fetches
     var cacheKey = srcLang + '→' + target + '::' + text;
@@ -516,41 +521,84 @@
     el.innerHTML = v20q_makeWordHtml(v20q_extractWords(safe));
   }
 
-  /* ── Speak the translated line ──
-   * In translate mode the share-to-TikTok slot belongs to the learner's real need:
-   * they have just heard the source, and the thing they cannot pronounce is the
-   * translation. That button reads the translated sentence with the voice chosen in
-   * the Voice Lab (voci.html), or the best voice the device has for that language
-   * when nothing has been chosen yet. */
-  var V20Q_TGT_NAME = { it:'italiano', en:'inglese', es:'spagnolo', fr:'francese', de:'tedesco', nl:'olandese', pt:'portoghese', pl:'polacco' };
+  /* ── Speak / copy, per half of the row ──
+   * In translate mode a line is two sentences, and each one gets the actions that
+   * belong to it:
+   *
+   *   source row         speaker (source language) · copy source · delete the block
+   *   translation row    speaker (target language) · copy translation
+   *
+   * Delete appears once, on the source row, because the block is the unit: removing
+   * it removes the translation with it. Copy appears twice on purpose — copying the
+   * sentence you did not understand and copying its translation are two different
+   * things a learner wants.
+   *
+   * The speaker is inline SVG rather than a font glyph: at 13px across six themes a
+   * webfont subset is one missing codepoint away from drawing an empty circle, and
+   * "which of these is the speaker" has to be obvious at a glance. */
+  var V20Q_SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor" stroke="none"/><path d="M15.6 8.7a4.6 4.6 0 0 1 0 6.6"/><path d="M18.6 5.7a9 9 0 0 1 0 12.6"/></svg>';
+  /* Italian names, deliberately NOT called V20Q_LANG_NAME: the export section far
+   * below declares a V20Q_LANG_NAME of its own, and in one function scope a second
+   * `var` assignment silently wins — the tooltip read "Ascolta in English". */
+  var V20Q_IT_LANG = { it:'italiano', en:'inglese', es:'spagnolo', fr:'francese', de:'tedesco', nl:'olandese', pt:'portoghese', pl:'polacco' };
   function v20q_tgtCode(){
     return (localStorage.getItem('sottotitoli-translate-target') || 'it').split('-')[0];
   }
-  function v20q_speakBtnHtml(idx){
-    var code = v20q_tgtCode();
-    var title = 'Ascolta in ' + (V20Q_TGT_NAME[code] || code);
-    return '<button class="v20q-speak" title="'+title+'" aria-label="'+title+'" onclick="event.stopPropagation();v20q_speakTranslation('+idx+', this)"><i class="fa-solid fa-volume-high"></i></button>';
+  function v20q_srcCode(){
+    return String(window._currentCaptionLang || window.currentCaptionLang || 'en-US').split('-')[0];
+  }
+  function v20q_speakBtnHtml(which, idx){
+    var isTran = which === 'tran';
+    var code = isTran ? v20q_tgtCode() : v20q_srcCode();
+    var title = 'Ascolta in ' + (V20Q_IT_LANG[code] || code);
+    var fn = isTran ? 'v20q_speakTranslation' : 'v20q_speakSource';
+    return '<button class="v20q-speak" title="'+title+'" aria-label="'+title+'"'+
+      ' onclick="event.stopPropagation();'+fn+'('+idx+', this)">'+V20Q_SPK+'</button>';
+  }
+  function v20q_copyBtnHtml(which, idx){
+    var isTran = which === 'tran';
+    var title = isTran ? 'Copia la traduzione' : 'Copy';
+    var fn = isTran ? 'v20q_copyTranslation' : 'v20q_copySentence';
+    return '<button class="v20q-copy" title="'+title+'" aria-label="'+title+'"'+
+      ' onclick="event.stopPropagation();'+fn+'('+idx+', this)">'+
+      '<i class="fa-regular fa-copy" aria-hidden="true"></i></button>';
+  }
+  function v20q_delBtnHtml(idx){
+    return '<button class="v20q-del" title="Delete" aria-label="Delete this line and its translation"'+
+      ' onclick="event.stopPropagation();v20q_deleteSentence('+idx+')">'+
+      '<i class="fa-solid fa-trash" aria-hidden="true"></i></button>';
   }
   /* A row drawn before ?mode=translate flipped the flag still carries the share
-   * button; swap it in place instead of rebuilding the whole transcript. */
+   * button; rebuild the group in place rather than re-rendering every row. */
   function v20q_swapActForTranslate(line){
-    if (!v20q.translateOn || !line || !line.parentNode) return;
-    var tk = line.querySelector('.v20q-tiktok');
-    if (!tk) return;
+    if (!v20q.translateOn || !line) return;
+    var act = line.querySelector('.v20q-act');
+    if (!act || !act.querySelector('.v20q-tiktok')) return;   // already converted
     var all = line.parentNode.querySelectorAll('.v20q-line');
     var idx = Array.prototype.indexOf.call(all, line);
     if (idx < 0) return;
-    var host = document.createElement('span');
-    host.innerHTML = v20q_speakBtnHtml(idx);
-    if (host.firstChild) tk.parentNode.replaceChild(host.firstChild, tk);
+    act.innerHTML = v20q_speakBtnHtml('src', idx)+v20q_copyBtnHtml('src', idx)+v20q_delBtnHtml(idx);
   }
-  window.v20q_speakTranslation = function(idx, btn){
-    var container = document.getElementById('v20qContent');
-    if (!container) return;
-    var line = container.querySelectorAll('.v20q-line')[idx];
-    if (!line) return;
-    var tEl = line.querySelector('.v20q-tran-text');
-    var code = v20q_tgtCode();
+  /* The translation half gets two actions of its own, inside its own box. */
+  function v20q_attachTranAct(box, idx){
+    if (!box) return;
+    var old = box.querySelector('.v20q-act-tran');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var act = document.createElement('span');
+    act.className = 'v20q-act v20q-act-tran';
+    act.innerHTML = v20q_speakBtnHtml('tran', idx)+v20q_copyBtnHtml('tran', idx);
+    box.appendChild(act);
+  }
+  function v20q_lineAt(idx){
+    var c = document.getElementById('v20qContent');
+    return c ? c.querySelectorAll('.v20q-line')[idx] : null;
+  }
+  function v20q_tranTextOf(line){
+    var t = line ? line.querySelector('.v20q-tran-text') : null;
+    if (!t || t.classList.contains('v20q-tran-loading')) return '';
+    return t.textContent.replace(/⚠/g, '').trim();
+  }
+  function v20q_speakText(text, code, btn){
     var clear = function(){ if (btn) btn.classList.remove('playing'); };
     // Second press stops it: an escape hatch when the voice is not what you expected.
     if (btn && btn.classList.contains('playing')) {
@@ -559,20 +607,14 @@
       clear();
       return;
     }
-    if (!tEl || tEl.classList.contains('v20q-tran-loading')) {
-      v20q_toast('<i class="fa-solid fa-clock"></i> Traduzione non ancora pronta');
-      return;
-    }
-    var text = tEl.textContent.replace(/⚠/g, '').trim();
     if (!text) return;
     if (btn) btn.classList.add('playing');
-    var done = clear;
     var V = window.S8TVoice;
     if (V && V.supported()) {
-      V.speak(text, code).then(done).catch(function(err){
-        done();
+      V.speak(text, code).then(clear).catch(function(err){
+        clear();
         if (err && /no-voice|unsupported/.test(err.message)) {
-          v20q_toastAction('Nessuna voce installata per ' + (V20Q_TGT_NAME[code] || code), 'Voice Lab', function(){ window.location.href = 'voci.html'; }, 6000);
+          v20q_toastAction('Nessuna voce installata per ' + (V20Q_IT_LANG[code] || code), 'Voice Lab', function(){ window.location.href = 'voci.html'; }, 6000);
         }
       });
       return;
@@ -581,9 +623,31 @@
       window.speechSynthesis.cancel();
       var u = new window.SpeechSynthesisUtterance(text);
       u.lang = code;
-      u.onend = done; u.onerror = done;
+      u.onend = clear; u.onerror = clear;
       window.speechSynthesis.speak(u);
-    } catch (e) { done(); }
+    } catch (e) { clear(); }
+  }
+  window.v20q_speakSource = function(idx, btn){
+    var line = v20q_lineAt(idx);
+    var el = line ? line.querySelector('.v20q-text') : null;
+    var text = el ? el.textContent.trim() : (v20q.sentences[idx] || '');
+    v20q_speakText(text, v20q_srcCode(), btn);
+  };
+  window.v20q_speakTranslation = function(idx, btn){
+    var text = v20q_tranTextOf(v20q_lineAt(idx));
+    if (!text) {
+      v20q_toast('<i class="fa-solid fa-clock"></i> Traduzione non ancora pronta');
+      return;
+    }
+    v20q_speakText(text, v20q_tgtCode(), btn);
+  };
+  window.v20q_copyTranslation = function(idx){
+    var text = v20q_tranTextOf(v20q_lineAt(idx));
+    if (!text) {
+      v20q_toast('<i class="fa-solid fa-clock"></i> Traduzione non ancora pronta');
+      return;
+    }
+    v20q_copyText(text, 'Copied · translation');
   };
 
   // ── Render one sentence ──
@@ -595,7 +659,11 @@
     var time = v20q.timestamps[idx] || v20q_fmtTime(idx * 6);
     var isBm = v20q.bookmarks.indexOf(idx) !== -1;
     var bmCls = isBm ? ' v20q-bm-on' : '';
-    var actIcons = '<span class="v20q-act">'+(v20q.translateOn ? v20q_speakBtnHtml(idx) : '<button class="v20q-tiktok" title="Share to TikTok" onclick="event.stopPropagation();v20q_shareTikTok('+idx+')"><i class="fa-brands fa-tiktok"></i></button>')+'<button class="v20q-copy" title="Copy" onclick="event.stopPropagation();v20q_copySentence('+idx+')"><i class="fa-regular fa-copy"></i></button><button class="v20q-del" title="Delete" onclick="event.stopPropagation();v20q_deleteSentence('+idx+')"><i class="fa-solid fa-trash"></i></button></span>';
+    var actIcons = '<span class="v20q-act">'+
+      (v20q.translateOn ? v20q_speakBtnHtml('src', idx) : '<button class="v20q-tiktok" title="Share to TikTok" onclick="event.stopPropagation();v20q_shareTikTok('+idx+')"><i class="fa-brands fa-tiktok"></i></button>')+
+      v20q_copyBtnHtml('src', idx)+
+      v20q_delBtnHtml(idx)+
+    '</span>';
     var el = document.createElement('div');
     el.className = 'v20q-line' + (isBm ? ' v20q-bookmarked' : '');
     var style = v20q.style; // cap1..cap5
@@ -745,27 +813,31 @@
   window.v20q_escapeHtml = function(s){ var d=document.createElement('div');d.textContent=s;return d.innerHTML; };
   window.v20q_escapeAttr = function(s){ return s.replace(/'/g,"\\'").replace(/"/g,'&quot;').replace(/\\/g,'\\\\'); };
 
-  window.v20q_copySentence = function(idx){
-    var text = v20q.sentences[idx];
+  /* Clipboard API, with the execCommand path underneath it: the API rejects without
+   * a user gesture, in a non-secure context, or when permission is refused, and a
+   * copy button that silently does nothing is worse than one that says it failed. */
+  function v20q_copyText(text, label){
     if (!text) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function(){
-        v20q_toast('<i class="fa-regular fa-copy"></i> Copied');
-      }).catch(function(){
-        _fallbackCopy(text);
-      });
-    } else {
-      _fallbackCopy(text);
-    }
-    function _fallbackCopy(t){
+    var done = function(){ v20q_toast('<i class="fa-regular fa-copy"></i> ' + (label || 'Copied')); };
+    function fallback(){
       var ta = document.createElement('textarea');
-      ta.value = t;
-      ta.style.cssText = 'position:fixed;left:-9999px';
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0';
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand('copy'); v20q_toast('<i class="fa-regular fa-copy"></i> Copied'); } catch(e) {}
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
       document.body.removeChild(ta);
+      if (ok) done();
     }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else { fallback(); }
+  }
+
+  window.v20q_copySentence = function(idx){
+    v20q_copyText(v20q.sentences[idx], 'Copied');
   };
   // ── Delete sentence ──
   /* The legacy .line mirror inside #captionTranscript is what every report reads —
@@ -896,13 +968,22 @@
       html += '<div class="v20q-bm-empty">Nothing saved yet. Turn on <b>Save Lines</b> and click a line to keep it here.</div>';
     } else {
       html += '<div class="v20q-bm-list">';
+      var nodes = document.querySelectorAll('#v20qContent .v20q-line');
       v20q.bookmarks.slice().sort(function(a, b){ return a - b; }).forEach(function(bi){
         var text = v20q_extractWords(v20q.sentences[bi] || '').join(' ');
         var time = v20q.timestamps[bi] || v20q_fmtTime(bi * 6);
-        html += '<button type="button" class="v20q-bm-row" data-idx="' + bi + '" title="' + v20q_escHtml(text) + '">' +
+        /* A saved line is both halves of what the learner read. Only the index is
+         * stored, so the translation is read back from the row it belongs to — that
+         * way it is whatever was on screen, and it appears in the panel and in the
+         * export without being duplicated into storage. */
+        var tr = v20q_tranTextOf(nodes[bi]);
+        html += '<button type="button" class="v20q-bm-row' + (tr ? ' has-tr' : '') + '" data-idx="' + bi + '" title="' +
+            v20q_escHtml(tr ? text + ' — ' + tr : text) + '">' +
           '<i class="fa-solid fa-star" aria-hidden="true"></i>' +
           '<span class="v20q-bm-time">' + v20q_escHtml(time) + '</span>' +
-          '<span class="v20q-bm-text">' + v20q_escHtml(text) + '</span></button>';
+          '<span class="v20q-bm-text">' + v20q_escHtml(text) + '</span>' +
+          (tr ? '<span class="v20q-bm-tr" lang="' + v20q_tgtCode() + '">' + v20q_escHtml(tr) + '</span>' : '') +
+        '</button>';
       });
       html += '</div>';
     }
@@ -1304,7 +1385,7 @@
 
   var V20Q_LANG_NAME = {
     en: 'English', it: 'Italiano', es: 'Español', fr: 'Français',
-    de: 'Deutsch', pt: 'Português', nl: 'Nederlands'
+    de: 'Deutsch', pt: 'Português', nl: 'Nederlands', pl: 'Polski'
   };
   function v20q_langName(code){
     var c = String(code || '').split('-')[0].toLowerCase();
